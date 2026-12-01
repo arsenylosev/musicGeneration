@@ -18,6 +18,12 @@
   The Linux core job also exposed a host-only static assertion against the newly
   included Windows safety cases. Both regressions were reproduced and corrected;
   this failed run remains diagnostic evidence, not acceptance.
+- Fork PR #6 run `46649906393` at revision `00aad543a3ce1d5bde5b4616ca99000706b6ebc2`
+  (2026-12-01) passed all hosted jobs. Required job
+  `Windows audio (asset-free wheel)` / `142650987037` completed the standard-user
+  installed-wheel checks and evidence preflight successfully, with no elevated
+  fallback or broadened skip policy. Linux lint, typecheck, core, and ML jobs also
+  passed. This is the hosted native Windows acceptance evidence for task 8.0a.
 - Equivalent clean native run ID: `bb4fb51962c64969bb20afaa5ac6a03e`.
 - Source revision before this checkpoint: `fb7c0a252648761560d54f9f1b044db91aa78ad4`.
 - Wheel SHA-256: `2686f1f0188290a96c8cee257e83431dce631268c5ef0182ed3623bbd2561d45`.
