@@ -18,11 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestWindowsCIContract(unittest.TestCase):
-    def test_windows_job_is_explicitly_deferred_without_weakening_its_contract(self):
+    def test_windows_job_is_required_without_weakening_its_contract(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'))
         job = workflow['jobs']['windows-audio']
         self.assertEqual(job['runs-on'], 'windows-latest')
-        self.assertEqual(job['if'], '${{ false }}')
+        self.assertNotIn('if', job)
         self.assertNotIn('continue-on-error', job)
         self.assertEqual(job['name'], 'Windows audio (asset-free wheel)')
         commands = '\n'.join(step.get('run', '') for step in job['steps'])
@@ -94,6 +94,7 @@ class TestWindowsCIContract(unittest.TestCase):
         ids = {test.id() for test in required}
         loader = unittest.TestLoader()
         expected = list(cases(loader.loadTestsFromNames([
+            'tests.test_audio_windows_ci_safety',
             'tests.test_audio_review_archive',
             'tests.test_audio_review_archive_cli',
             'tests.test_audio_review_prepare',
@@ -176,6 +177,7 @@ class TestWindowsEvidenceRuntime(unittest.TestCase):
         self.assertIn("'-m', 'venv'", script)
         self.assertIn("'tests.windows_ci'", script)
         self.assertIn("'docs'", script)
+        self.assertIn("'windows-audio-standard-user-command.ps1'", script)
         self.assertIn("Join-Path $Checks 'wheels'", script)
         self.assertIn('[char]0x00e9', script)
         self.assertIn("'aimusic wheel caf'", script)

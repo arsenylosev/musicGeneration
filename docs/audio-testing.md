@@ -54,19 +54,21 @@ Hardening adds three distinct forms of Windows verification:
 | Lane | Required? | What it establishes |
 |---|---|---|
 | Host-independent ABI/policy simulation | Yes, existing Linux suite | ctypes widths, flags, failure handling, reparse/identity decisions; not real NTFS behavior |
-| `Windows audio (asset-free wheel)` in `ci.yml` | Intended required gate; temporarily skipped | Actual Windows NTFS publication, collision, rollback, Unicode/long paths, simple preview and cold/warm cache; no real FluidSynth audio |
+| `Windows audio (asset-free wheel)` in `ci.yml` | Yes | Actual Windows NTFS publication, collision, rollback, Unicode/long paths, simple preview and cold/warm cache; no real FluidSynth audio |
 | `windows-audio-evidence.yml` / `-Renderer` | Explicit opt-in only | Pinned Windows FluidSynth canonical workflows, controlled tuning, output digests and same-machine cold/repeat/warm results; no inherited listening approval |
 
 A repository owner must select **Windows audio (asset-free wheel)** as a required
-branch-protection check after its temporary deferral is removed. YAML cannot
-configure GitHub branch protection. No workflow dispatch or branch-rule change is
-performed by these scripts.
+branch-protection check. YAML cannot configure GitHub branch protection. No
+workflow dispatch or branch-rule change is performed by these scripts.
 
-> **Temporary deferral (2026-11-10):** fork PR #5 run `42789164898` failed in
-> the standard-user `Start-Process` bootstrap before any Windows tests executed.
-> The job remains defined but is explicitly skipped in `ci.yml`; this is not
-> Windows acceptance evidence. OpenSpec task 8.0a schedules repair and restoration
-> of the required gate in a later iteration.
+> **Hosted failure retained as negative evidence (2026-11-10):** fork PR #5 run
+> `42789164898` failed before any Windows tests executed. The credentialed
+> `Start-Process` command carried a 3,000-plus-character encoded payload, exceeding
+> the 1,024-character `CreateProcessWithLogonW` command-line limit and returning
+> WinError 87. The bootstrap now keeps a fixed short argument line and stores the
+> base64 JSON path payload in create-only files under the restricted scratch tree.
+> The required job is restored, but the failed run remains non-acceptance evidence;
+> a subsequent complete hosted pass is still required by OpenSpec task 8.0a.
 
 ### Required asset-free Windows job
 
@@ -105,7 +107,8 @@ read-only checkout via a command-scoped `safe.directory`, never a global wildcar
 
 The random password exists only as a SecureString passed through the credential
 API: never argv, environment, transcript, output, or a credential file. Paths are
-JSON/base64 data carried by `-EncodedCommand`, not executable interpolation.
+JSON/base64 data in create-only scratch files read by a fixed launcher, not
+executable interpolation or a long alternate-credential command line.
 The bootstrap captures the child's checked exit status and logs, disables GitHub
 workflow-command interpretation while replaying those logs, removes the account,
 and restores read ACLs in `finally`. Timeout/VM termination can bypass cleanup;
