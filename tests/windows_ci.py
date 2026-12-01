@@ -44,6 +44,7 @@ FINDING_SUITES = (
 def load_required_suite() -> unittest.TestSuite:
     return unittest.defaultTestLoader.loadTestsFromNames([
         'tests.test_architecture', 'tests.test_render_package', 'tests.test_audio_windows_native',
+        'tests.test_audio_windows_ci_safety',
         *ARCHIVE_SUITES, *FINDING_SUITES,
     ])
 

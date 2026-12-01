@@ -233,7 +233,10 @@ def read_histories(directories: tuple[Path, ...], *, max_bytes: int,
                     raise ValueError('unexpected or over-budget history inventory')
                 if max_files <= 0:
                     raise ValueError('aggregate history file budget exceeded')
-                info = entry.stat(follow_symlinks=False)
+                # DirEntry.stat() may reuse Windows directory-enumeration data,
+                # whose link count can remain 1 for a multiply linked file.
+                # Force a fresh file-information query before trusting custody.
+                info = os.stat(entry.path, follow_symlinks=False)
                 if info.st_nlink > 1:
                     raise ValueError('hard-linked history file rejected')
                 if max_bytes <= 0 or info.st_size > max_bytes:
