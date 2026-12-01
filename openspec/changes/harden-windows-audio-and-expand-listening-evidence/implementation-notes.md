@@ -49,5 +49,22 @@ These are local equivalent runs, not hosted GitHub run identifiers. No organizat
 - Served an extracted reviewer-only synthetic tree on loopback; no `private/` tree was exposed.
 - All six pages loaded under their generated CSP with no console errors. Lighthouse reported accessibility 1.0 and best-practices 1.0.
 - A same-origin WAV reached `readyState=4`, emitted `loadedmetadata`, `canplay`, and `playing`, and advanced playback time. Focusing the native audio control and pressing Space started playback with the visible focus outline applied.
+
+## MUS-40 reviewer digest-oracle repair
+
+- The prior full-clip, gain-one preparation reproduced exact public WAV digest
+  aliases from canonical `fixture-12`, `generated-12`, and `reference-19` media
+  into the timing, parity, and tuning comparison panels.
+- Preparation now uses gain-one, non-overlapping admitted excerpts: canonical
+  references use the first half, aligned blinded pairs use the second half, and
+  role stems retain their full clips. Original render media remains unchanged.
+- A shared reviewer-inventory guard rejects any canonical/role output digest that
+  aliases a blinded pair member. The guard runs for `public_projection`, assignment
+  parsing/validation, archive assembly, and archive verification; internally
+  consistent forged records fail closed.
+- Regression coverage attempts recovery from the complete reviewer-visible panel,
+  assignment, and media-digest inventory and finds no cross-panel digest match.
+  This is an exact-byte/digest guarantee, not a claim that audible musical-content
+  inference is impossible.
 - Removing one WAV produced the expected HTTP 404 and media error while the visible recovery text continued to instruct the reviewer to mark the clip not reviewed and avoid substitution.
 - This smoke run proves browser mechanics for synthetic media only. It is not native FluidSynth evidence or human listening acceptance.

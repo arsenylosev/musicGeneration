@@ -55,7 +55,7 @@ def example_bundle():
     negative = replace(render, metrics=metrics(control=True))
     renders = (render, valid, negative)
     presentations = tuple(PresentationNode((negative if i == 13 else valid if i in (2, 12) else render).sha256, ref('private/raw.wav'),
-                          ref(f'media/s{i:02d}.wav'), 0, 100, 1.0) for i in range(14))
+                          ref(f'media/s{i:02d}.wav', f'media/s{i:02d}.wav'.encode()), 0, 100, 1.0) for i in range(14))
     stimuli = tuple(Stimulus(f's{i:02d}', p.sha256) for i, p in enumerate(presentations))
     panels = tuple(Panel(name, tuple(s.id for s in stimuli[a:b])) for name, a, b in (
         ('canonical', 0, 4), ('roles', 4, 8), ('parity', 8, 10), ('timing', 10, 12), ('tuning', 12, 14)))
@@ -70,7 +70,8 @@ def materialize(bundle, root):
     for item in bundle.references():
         path = root / item.path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(blind.to_bytes() if item == bundle.blind_map else b'{}')
+        path.write_bytes(blind.to_bytes() if item == bundle.blind_map else
+                         item.path.encode() if item.path.startswith('media/') else b'{}')
     return bundle
 
 

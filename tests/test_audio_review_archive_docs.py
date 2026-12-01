@@ -357,7 +357,9 @@ class TestGenerationRunbook(unittest.TestCase):
                 prepared = json.loads((root / 'prepared.json').read_bytes())
                 bundle = json.loads(Path(prepared['bundle']).read_bytes())
                 self.assertEqual(len(bundle['presentations']), 14)
-                self.assertTrue(all(p['gain'] == 1 and p['start_sample'] == 0 for p in bundle['presentations']))
+                self.assertTrue(all(p['gain'] == 1 for p in bundle['presentations']))
+                self.assertTrue(any(p['start_sample'] > 0 for p in bundle['presentations']))
+                self.assertTrue(any(p['start_sample'] == 0 for p in bundle['presentations']))
                 view = out / 'view'
                 run(python, '-m', 'aimusic.audio.review_archive', 'extract', '--archive', archive,
                     '--expected-sha256', digest, '--out', view)
