@@ -11,6 +11,13 @@
   scratch tree, and the explicit false job condition has been removed. This
   failed run is not native Windows acceptance evidence; task 8.0a remains open
   until a complete subsequent hosted job passes.
+- Fork PR #6 run `46648232296` (2026-12-01) proved the repaired bootstrap reached
+  the complete installed-wheel suite under the standard-user token. The Windows
+  job ran 141 tests but failed one hard-link custody regression because
+  `DirEntry.stat()` reused Windows enumeration metadata with a stale link count.
+  The Linux core job also exposed a host-only static assertion against the newly
+  included Windows safety cases. Both regressions were reproduced and corrected;
+  this failed run remains diagnostic evidence, not acceptance.
 - Equivalent clean native run ID: `bb4fb51962c64969bb20afaa5ac6a03e`.
 - Source revision before this checkpoint: `fb7c0a252648761560d54f9f1b044db91aa78ad4`.
 - Wheel SHA-256: `2686f1f0188290a96c8cee257e83431dce631268c5ef0182ed3623bbd2561d45`.

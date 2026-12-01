@@ -93,8 +93,10 @@ class TestWindowsCIContract(unittest.TestCase):
         required = list(cases(windows_ci.load_required_suite()))
         ids = {test.id() for test in required}
         loader = unittest.TestLoader()
-        expected = list(cases(loader.loadTestsFromNames([
+        safety = list(cases(loader.loadTestsFromNames([
             'tests.test_audio_windows_ci_safety',
+        ])))
+        expected = list(cases(loader.loadTestsFromNames([
             'tests.test_audio_review_archive',
             'tests.test_audio_review_archive_cli',
             'tests.test_audio_review_prepare',
@@ -108,8 +110,9 @@ class TestWindowsCIContract(unittest.TestCase):
             'tests.test_audio_review_archive_security.TestWindowsPublicReadback',
         ])))
         self.assertFalse(loader.errors)
+        self.assertTrue(safety)
         self.assertTrue(expected)
-        self.assertTrue({test.id() for test in expected} <= ids)
+        self.assertTrue({test.id() for test in (*safety, *expected)} <= ids)
         self.assertEqual(len(ids), len(required))
         self.assertFalse(any('_FailedTest' in name or 'TestPosix' in name or
                              'TestUnsupportedConcurrentMutation' in name for name in ids))
