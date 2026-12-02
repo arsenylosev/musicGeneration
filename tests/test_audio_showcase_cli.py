@@ -13,7 +13,7 @@ from aimusic.audio.showcase_archive import assemble_archive
 from aimusic.audio.showcase_model import canonical_bytes
 from tests.test_audio_showcase_archive import payloads
 
-ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_ROOT = Path(str(importlib.import_module('aimusic').__file__)).resolve().parent.parent
 
 
 class TestShowcaseCLI(unittest.TestCase):
@@ -74,7 +74,8 @@ runpy.run_module('aimusic.audio.showcase', run_name='__main__')
 '''
         for args in (['--help'], ['generate', '--help'], ['verify', '--help'],
                      ['verify', '--archive', str(self.archive), '--expected-sha256', self.sealed.sha256]):
-            result = subprocess.run([sys.executable, '-I', '-S', '-c', program, str(ROOT), *args],
+            result = subprocess.run([sys.executable, '-I', '-S', '-c', program,
+                                     str(PACKAGE_ROOT), *args],
                                     capture_output=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertTrue(result.stdout)
