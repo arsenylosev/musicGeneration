@@ -32,7 +32,7 @@ class TestControlledAdmission(unittest.TestCase):
         self.intent_bytes = json.dumps(self.intent).encode()
         self.intent_sha = hashlib.sha256(self.intent_bytes).hexdigest()
         self.rate = self.intent['sample_rate']
-        self.good = np.zeros(228000)
+        self.good = np.zeros(max(w['stop_sample'] for w in self.intent['windows']))
         self.flat = self.good.copy()
         for window in self.intent['windows']:
             a, b, hz = window['start_sample'], window['stop_sample'], window['expected_hz']
@@ -120,6 +120,36 @@ class TestCandidateAdmission(unittest.TestCase):
         for item in candidate.render.reports:
             item.read_verified(self.root)
 
+    def test_attenuated_simple_mix_admitted_but_one_float32_ulp_change_rejected(self):
+        config = json.loads((self.root / 'run/render.json').read_bytes())['effective_config']
+        config['render']['headroom_dbfs'] = -1
+        out = self.root / 'attenuated'
+        Orchestrator(config, self.root / 'cache').run(from_midi(self.source), output_dir=out)
+        self.request = replace(self.request, output='attenuated', manifest_sha256=sha(out / 'render.json'),
+                               cache_manifest_sha256=sha(out / 'stems/cache_manifest.json'))
+        index = json.loads((out / 'stems/role_index.json').read_bytes())
+        waves = [sf.read(out / 'stems' / row['wav'], always_2d=True)[0].mean(axis=1)
+                 for row in index['stems']]
+        total = np.sum(np.stack(waves), axis=0)
+        peak = float(np.max(np.abs(total)))
+        self.assertGreater(peak, .95, 'fixture must exercise attenuation, not unity gain')
+        wav = out / 'stems/rough_mix.wav'
+        mixed, rate = sf.read(wav, dtype='float32')
+        expected = (total * (float(np.float32(.95)) / peak)).astype(np.float32)
+        np.testing.assert_array_equal(mixed, expected)
+        self.assertLessEqual(float(np.max(np.abs(mixed))), .95)
+        self.read().render.require_admitted()
+
+        # Reapprove the bytes so only exact mix reconstruction can reject this
+        # one-ULP change; move toward zero to preserve the bounded-peak gate.
+        sample = np.argmax(np.abs(mixed))
+        mixed[sample] = np.nextafter(mixed[sample], np.float32(0))
+        self.assertEqual(np.count_nonzero(mixed != expected), 1)
+        sf.write(wav, mixed, rate, subtype='FLOAT')
+        self.resign()
+        with self.assertRaisesRegex(ValueError, 'rough mix differs from exact source sum'):
+            self.read()
+
     def test_malformed_pinned_provenance_rejected_before_payload_reads(self):
         from aimusic.audio.review_bundle import read_relative
         manifest_path = self.root / 'run/render.json'
@@ -158,7 +188,7 @@ class TestCandidateAdmission(unittest.TestCase):
 
     def resign(self, *, approve=True):
         """Optionally reapprove fixture bytes to exercise semantic gates."""
-        cache = self.root / 'run/stems/cache_manifest.json'
+        cache = self.root / self.request.output / 'stems/cache_manifest.json'
         doc = json.loads(cache.read_bytes())
         for name in doc['outputs']:
             doc['outputs'][name] = sha(cache.parent / name)

@@ -82,8 +82,10 @@ class TestReviewMatrix(unittest.TestCase):
             source = sources[poly.source_sha256]
             notes = MidiEvents.from_bytes(next(f for f in source.files if f.path.endswith('.mid')).read_verified(out)).notes
             self.assertGreater(sum(n.start == 0 for n in notes), 1)
-            self.assertEqual(len({n.track for n in notes}), 3)
-            self.assertTrue(all(r['required_tuning'] == 'channel_pitch' for r in poly.renderers))
+            self.assertEqual(len({n.track for n in notes}), 4)
+            self.assertEqual({r['role']: r['required_tuning'] for r in poly.renderers},
+                             {'drums': 'direct_12', 'bass': 'channel_pitch',
+                              'comping': 'channel_pitch', 'lead': 'channel_pitch'})
             self.assertEqual(next(m.state for m in poly.metrics if m.name == 'controlled_tuning'), 'not_applicable')
             self.assertFalse(list(out.rglob('*.html')))  # Not a completed/public review bundle.
 
@@ -203,7 +205,8 @@ class TestReviewMatrix(unittest.TestCase):
         from dataclasses import replace
 
         def fail_polyphony(request):
-            if any(n.channel == 5 for n in MidiEvents.load(request.midi_path).notes):
+            channels = {n.channel for n in MidiEvents.load(request.midi_path).notes}
+            if {2, 3, 4}.issubset(channels):
                 raise RuntimeError('synthetic polyphonic renderer failure')
             return synthetic_renderer(request)
 
