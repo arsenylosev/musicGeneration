@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 import hashlib
+import math
 import re
 from typing import Any, Final, Literal
 
@@ -96,6 +97,127 @@ SOURCE_CONDITIONS = {
 
 _DRIVE = re.compile(r'^[A-Za-z]:[\\/]')
 _SAFE_PATH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,255}')
+
+_TUNING_REPORT_FIELDS = {
+    'windows', 'sample_rate', 'config', 'controlled', 'passed', 'failures',
+    'coverage', 'mean_abs_cents', 'p95_abs_cents', 'evidence',
+    'polyphonic_accuracy', 'method', 'range_tolerance_bin_fraction',
+}
+_TUNING_CONFIG_FIELDS = {
+    'min_hz', 'max_hz', 'min_confidence', 'min_rms', 'max_tone_cents',
+    'max_mean_cents', 'max_p95_cents',
+}
+_TUNING_WINDOW_FIELDS = {
+    'window', 'measured_hz', 'confidence', 'exclusion', 'coverage', 'absolute_cents',
+}
+_TONE_WINDOW_FIELDS = {'name', 'start_sample', 'stop_sample', 'expected_hz', 'percussion'}
+
+
+def _finite_number(value: Any) -> bool:
+    return (not isinstance(value, bool) and isinstance(value, (int, float))
+            and math.isfinite(value))
+
+
+def _linear_percentile(values: list[float], quantile: float) -> float:
+    ordered = sorted(values)
+    index = quantile * (len(ordered) - 1)
+    lower = math.floor(index)
+    upper = math.ceil(index)
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * (index - lower)
+
+
+def _validate_tuning_observations(value: Any, *, expected_pass: bool) -> None:
+    """Validate the dependency-free public projection of ``TuningReport.to_dict``."""
+    if not isinstance(value, Mapping) or set(value) != _TUNING_REPORT_FIELDS:
+        raise ValueError('controlled tuning report fields invalid')
+    config = value['config']
+    windows = value['windows']
+    sample_rate = value['sample_rate']
+    failures = value['failures']
+    if (not isinstance(config, Mapping) or set(config) != _TUNING_CONFIG_FIELDS
+            or type(sample_rate) is not int or sample_rate <= 0
+            or not isinstance(windows, (list, tuple)) or not windows
+            or not isinstance(failures, (list, tuple))
+            or any(not isinstance(item, str) or not item.strip() for item in failures)
+            or value['controlled'] is not True
+            or value['evidence'] != 'controlled_monophonic_audio'
+            or value['polyphonic_accuracy'] != 'unmeasured'
+            or value['method'] != 'interpolated-autocorrelation+hann-fft-v2'
+            or value['range_tolerance_bin_fraction'] != .002):
+        raise ValueError('controlled tuning report structure invalid')
+    for name in _TUNING_CONFIG_FIELDS:
+        if not _finite_number(config[name]):
+            raise ValueError('controlled tuning configuration invalid')
+    minimum, maximum = float(config['min_hz']), float(config['max_hz'])
+    confidence_floor, rms_floor = float(config['min_confidence']), float(config['min_rms'])
+    tone_limit = float(config['max_tone_cents'])
+    mean_limit, p95_limit = float(config['max_mean_cents']), float(config['max_p95_cents'])
+    if (not 0 < minimum < maximum < sample_rate / 2
+            or not 0 < confidence_floor <= 1 or rms_floor <= 0
+            or not 0 <= tone_limit <= 5 or not 0 <= mean_limit <= 15
+            or not 0 <= p95_limit <= 15):
+        raise ValueError('controlled tuning configuration invalid')
+    errors: list[float] = []
+    tone_errors: list[tuple[str, float]] = []
+    names: set[str] = set()
+    previous_stop = -1
+    for row in windows:
+        if not isinstance(row, Mapping) or set(row) != _TUNING_WINDOW_FIELDS:
+            raise ValueError('controlled tuning window fields invalid')
+        window = row['window']
+        if not isinstance(window, Mapping) or set(window) != _TONE_WINDOW_FIELDS:
+            raise ValueError('controlled tuning target window invalid')
+        name, start, stop = window['name'], window['start_sample'], window['stop_sample']
+        expected, measured = window['expected_hz'], row['measured_hz']
+        confidence = row['confidence']
+        if (not isinstance(name, str) or not name or name in names
+                or type(start) is not int or type(stop) is not int
+                or not 0 <= start < stop or start < previous_stop
+                or window['percussion'] is not False
+                or not _finite_number(expected) or float(expected) <= 0
+                or not _finite_number(measured) or float(measured) <= 0
+                or not _finite_number(confidence) or not confidence_floor <= float(confidence) <= 1
+                or row['exclusion'] is not None or row['coverage'] != 1):
+            raise ValueError('controlled tuning window is ineligible')
+        uncertainty = .002 * sample_rate / (stop - start)
+        if not minimum - uncertainty <= float(measured) <= maximum + uncertainty:
+            raise ValueError('controlled tuning window is out of range')
+        calculated = abs(1200 * (math.log2(float(measured)) - math.log2(float(expected))))
+        observed = row['absolute_cents']
+        if (not _finite_number(observed)
+                or not math.isclose(float(observed), calculated, rel_tol=0, abs_tol=1e-9)):
+            raise ValueError('controlled tuning window cents disagree with frequencies')
+        errors.append(calculated)
+        tone_errors.append((name, calculated))
+        names.add(name)
+        previous_stop = stop
+    mean = sum(errors) / len(errors)
+    p95 = _linear_percentile(errors, .95)
+    if (value['coverage'] != 1
+            or not _finite_number(value['mean_abs_cents'])
+            or not _finite_number(value['p95_abs_cents'])
+            or not math.isclose(float(value['mean_abs_cents']), mean, rel_tol=0, abs_tol=1e-9)
+            or not math.isclose(float(value['p95_abs_cents']), p95, rel_tol=0, abs_tol=1e-9)
+            or value['passed'] is not (not failures)):
+        raise ValueError('controlled tuning report aggregates disagree with windows')
+    calculated_pass = (not any(error > tone_limit + 1e-9 for error in errors)
+                       and mean <= mean_limit + 1e-9 and p95 <= p95_limit + 1e-9)
+    calculated_failures = [f'tone {name}: {error:.9g} cents > {config["max_tone_cents"]}'
+                           for name, error in tone_errors if error > tone_limit + 1e-9]
+    if mean > mean_limit + 1e-9:
+        calculated_failures.append(
+            f'mean: {mean:.9g} cents > {config["max_mean_cents"]}')
+    if p95 > p95_limit + 1e-9:
+        calculated_failures.append(
+            f'p95: {p95:.9g} cents > {config["max_p95_cents"]}')
+    if list(failures) != calculated_failures:
+        raise ValueError('controlled tuning failures disagree with window evidence')
+    if expected_pass:
+        if value['passed'] is not True or failures or not calculated_pass:
+            raise ValueError('controlled tuning reference did not pass')
+    elif (value['passed'] is not False or not failures or calculated_pass
+          or p95 <= 15 + 1e-9):
+        raise ValueError('controlled tuning negative control did not fail the fixed P95 floor')
 
 
 DEPENDENCIES = ('mido', 'numpy', 'pretty_midi', 'six', 'soundfile', 'cffi', 'pycparser',
@@ -528,6 +650,32 @@ class Showcase(GraphRecord):
                 raise ValueError('condition/render classification mismatch')
             source_kind, renderer, tuning, transform, output_kinds = _CONDITION_REQUIREMENTS[condition.id]
             source = sources[render.source_id]
+            render_config = render.config.get('render')
+            stages = render.config.get('stages')
+            if not isinstance(render_config, Mapping) or not isinstance(stages, Mapping):
+                raise ValueError('condition lacks effective render/stage configuration')
+            routing = render_config.get('routing')
+            expected_route = {'default': renderer, 'microtonal': renderer}
+            if (render_config.get('backend') != renderer
+                    or render_config.get('allow_simple_fallback') is not False
+                    or render_config.get('allow_environment_soundfont') is not False
+                    or not isinstance(routing, Mapping)
+                    or set(routing) != {'drums', 'bass', 'comping', 'lead'}
+                    or any(route != expected_route for route in routing.values())
+                    or render.backend.get('fallback') is not False
+                    or any(row['requested_backend'] != renderer
+                           or row['effective_backend'] != renderer
+                           or row['fallback_reason'] is not None
+                           for row in render.backend['renderers'])):
+                raise ValueError(f'condition effective renderer configuration mismatch: {condition.id}')
+            expressive = condition.id in ('groove-on', 'light-cleanup')
+            if stages.get('expressivization') is not expressive:
+                raise ValueError(f'condition expressivization configuration mismatch: {condition.id}')
+            if condition.id in ('groove-off', 'groove-on', 'light-cleanup'):
+                groove = render.config.get('groove')
+                cleanup = condition.id == 'light-cleanup'
+                if not isinstance(groove, Mapping) or groove.get('light_cleanup') is not cleanup:
+                    raise ValueError(f'condition cleanup configuration mismatch: {condition.id}')
             if source_kind == 'fixture':
                 if source.id != SOURCE_CONDITIONS[condition.id]:
                     raise ValueError('condition source differs from fixed source mapping')
@@ -569,15 +717,10 @@ class Showcase(GraphRecord):
                     raise ValueError('tuning condition lacks digest-bound source intent')
             if condition.id in ('reference-19', 'flattened-12-control'):
                 tuning_evidence = next(item for item in render.evidence
-                                       if item.name == 'controlled_tuning')
-                coverage = tuning_evidence.observations.get('coverage')
-                p95 = tuning_evidence.observations.get('p95_abs_cents')
-                if (coverage != 1 or not isinstance(p95, (int, float))
-                        or isinstance(p95, bool)):
-                    raise ValueError('controlled tuning coverage or P95 boundary invalid')
-                if ((condition.id == 'reference-19' and p95 > 15)
-                        or (condition.id == 'flattened-12-control' and p95 <= 15)):
-                    raise ValueError('controlled tuning coverage or P95 boundary invalid')
+                                        if item.name == 'controlled_tuning')
+                expected_pass = condition.id == 'reference-19'
+                _validate_tuning_observations(tuning_evidence.observations,
+                                              expected_pass=expected_pass)
         refs = self.references()
         seen: dict[str, ShowcaseFile] = {}
         for ref in refs:

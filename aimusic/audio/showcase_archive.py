@@ -15,7 +15,7 @@ from typing import Literal
 import zipfile
 
 from aimusic.audio.review_bundle import Record, read_relative
-from aimusic.audio.showcase_model import BridgeProvenance, Showcase, ShowcaseFile
+from aimusic.audio.showcase_model import BridgeProvenance, Showcase, ShowcaseFile, canonical_bytes
 from aimusic.audio.showcase_model_v1 import Showcase as LegacyShowcase
 from aimusic.audio.showcase_model_v1 import BridgeProvenance as LegacyBridgeProvenance
 from aimusic.audio.showcase_pages import render_legacy_index_v1, render_legacy_readme_v2, render_readme
@@ -120,7 +120,7 @@ def _budget(sizes: list[int], names: list[str], limits: ArchiveLimits) -> None:
         raise ValueError('showcase archive count or byte budget exceeded')
 
 
-def _wav(data: bytes) -> tuple[int, int]:
+def _wav(data: bytes, *, allow_peak_timestamp: bool = False) -> tuple[int, int]:
     """Validate a bounded RIFF/WAVE container and return (rate, frames).
 
     Native FLOAT files may contain libsndfile's deterministic PEAK chunk. No
@@ -163,7 +163,7 @@ def _wav(data: bytes) -> tuple[int, int]:
             if fmt is None or size != 8 + 8 * fmt[2]:
                 raise ValueError('invalid WAV PEAK chunk')
             version, timestamp = struct.unpack_from('<II', data, start)
-            if version != 1 or timestamp != 0:
+            if version != 1 or (timestamp != 0 and not allow_peak_timestamp):
                 raise ValueError('noncanonical WAV PEAK metadata')
         elif name == b'data':
             data_size = size
@@ -221,6 +221,14 @@ def _verify_payloads(members: dict[str, bytes], manifest: ArchiveManifest) -> Sh
         data = members[reference.path]
         if len(data) != reference.size or _sha(data) != reference.sha256:
             raise ValueError(f'showcase member digest/size mismatch: {reference.path}')
+    if isinstance(showcase, Showcase):
+        for render in showcase.renders:
+            reports = [output for output in render.outputs if output.kind == 'tuning_report']
+            if not reports:
+                continue
+            evidence = next(item for item in render.evidence if item.name == 'controlled_tuning')
+            if len(reports) != 1 or members[reports[0].file.path] != canonical_bytes(evidence.observations):
+                raise ValueError('tuning report differs from admitted observations')
     if showcase.bridge.status == 'demonstrated':
         data = members['bridge/provenance.json']
         provenance = BridgeProvenance.from_bytes(data) if current else LegacyBridgeProvenance.from_bytes(data)
@@ -251,10 +259,16 @@ def _verify_wavs(showcase: Showcase | LegacyShowcase, members: dict[str, bytes],
                  limits: ArchiveLimits) -> None:
     wavs = {reference.path for reference in showcase.references()
             if reference.path.endswith('.wav')}
+    bridge_wavs = {reference.path for reference in showcase.bridge.outputs
+                   if reference.path.endswith('.wav')}
+    native_wavs = {output.file.path for render in showcase.renders for output in render.outputs
+                   if output.file.path.endswith('.wav')}
+    if bridge_wavs & native_wavs or any(path.startswith('bridge/') for path in native_wavs):
+        raise ValueError('native and bridge WAV namespaces overlap')
     dimensions: dict[str, tuple[int, int]] = {}
     total_frames = 0
     for path in sorted(wavs):
-        rate, frames = _wav(members[path])
+        rate, frames = _wav(members[path], allow_peak_timestamp=path in bridge_wavs)
         if frames > limits.max_wav_frames:
             raise ValueError('WAV frame budget exceeded')
         total_frames += frames

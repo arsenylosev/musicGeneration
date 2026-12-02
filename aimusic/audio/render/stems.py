@@ -83,8 +83,7 @@ def render_click(
     audio = np.zeros(n, dtype=np.float64)
     click_len = int(0.01 * sample_rate)
     t = np.arange(click_len) / sample_rate
-    # Keep the preview cue distinct from the original 1 kHz showcase click.
-    click = np.sin(2 * np.pi * 1200.0 * t) * np.linspace(1.0, 0.0, click_len)
+    click = np.sin(2 * np.pi * 1000.0 * t) * np.linspace(1.0, 0.0, click_len)
     for b in bar_boundaries_sec[:-1]:
         i = int(b * sample_rate)
         if 0 <= i < n:
@@ -224,7 +223,8 @@ def prepare_stem_render(midi_path: Path | str, *, config: dict[str, Any] | None 
     tail = float(render['release_tail_sec'])
     render_frames(int(render.get('sample_rate', 48000)), configured_end, tail)
     limit_peak(np.zeros(1), float(render['mix_peak']))
-    asset = resolve_soundfont(cfg)
+    asset = resolve_soundfont(
+        cfg, allow_environment=bool(render.get('allow_environment_soundfont', True)))
     metadata = analysis or {}
     choices = tuple(registry.resolve_renderer(
         stem.role, config=cfg, soundfont=asset,

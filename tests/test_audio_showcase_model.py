@@ -59,10 +59,16 @@ def render_provenance(renderer: str, tuning: str, transform: str, asset: AssetRe
     """Complete synthetic identities; never import the optional renderer to fake them."""
     config = {
         'render': {'backend': renderer, 'sample_rate': 8000, 'allow_simple_fallback': False,
-                   'routing': {}, 'release_tail_sec': .25, 'mix_peak': .9},
-        'stages': {name: name in ('analysis', 'render') for name in
+                   'allow_environment_soundfont': False,
+                   'routing': {role: {'default': renderer, 'microtonal': renderer}
+                               for role in ('drums', 'bass', 'comping', 'lead')},
+                   'release_tail_sec': .25, 'mix_peak': .9},
+        'stages': {name: (name in ('analysis', 'render') or
+                          (name == 'expressivization' and transform in ('groove', 'light_cleanup'))) for name in
                    ('analysis', 'expressivization', 'render', 'prompts', 'restyle', 'scoring', 'mixmaster')},
         'paths': {}, 'transformation': transform,
+        **({'groove': {'spec': {}, 'light_cleanup': transform == 'light_cleanup'}}
+           if transform in ('none', 'groove', 'light_cleanup') else {}),
     }
     pitch = ({'subset': 'rpn0-2-semitones-v1', 'audio_pitch_accuracy': 'unmeasured',
               'notes': [{'track': 1, 'channel': 1, 'tick': 0, 'midi_note': 69, 'wheel': 0, 'hz': 440}]}
@@ -82,6 +88,34 @@ def render_provenance(renderer: str, tuning: str, transform: str, asset: AssetRe
     }
     return {'config': config, 'backend': backend,
             'runtime': {'python': '3.12', 'platform': 'test', 'dependencies': {'numpy': 'synthetic-test'}}}
+
+
+def tuning_observations(name: str) -> dict[str, Any]:
+    error = 1.0 if name == 'reference-19' else 25.0
+    expected = 440.0
+    measured = expected * 2 ** (error / 1200)
+    passed = name == 'reference-19'
+    failures = [] if passed else [
+        'tone tone: 25 cents > 5.0', 'mean: 25 cents > 15.0', 'p95: 25 cents > 15.0',
+    ]
+    return {
+        'windows': [{
+            'window': {'name': 'tone', 'start_sample': 0, 'stop_sample': 4000,
+                       'expected_hz': expected, 'percussion': False},
+            'measured_hz': measured, 'confidence': 1.0, 'exclusion': None,
+            'coverage': 1.0, 'absolute_cents': error,
+        }],
+        'sample_rate': 8000,
+        'config': {'min_hz': 40.0, 'max_hz': 2000.0, 'min_confidence': .9,
+                   'min_rms': 1e-5, 'max_tone_cents': 5.0,
+                   'max_mean_cents': 15.0, 'max_p95_cents': 15.0},
+        'controlled': True, 'passed': passed, 'failures': failures,
+        'coverage': 1.0, 'mean_abs_cents': error, 'p95_abs_cents': error,
+        'evidence': 'controlled_monophonic_audio',
+        'polyphonic_accuracy': 'unmeasured',
+        'method': 'interpolated-autocorrelation+hann-fft-v2',
+        'range_tolerance_bin_fraction': .002,
+    }
 
 
 def example(matrix_revision: MatrixRevision = MATRIX_REVISION) -> Showcase:
@@ -131,7 +165,7 @@ def example(matrix_revision: MatrixRevision = MATRIX_REVISION) -> Showcase:
         for gate, state in evidence_states:
             measured = state in ('passed', 'failed')
             gate_observations: dict[str, Any] = (
-                {'coverage': 1, 'p95_abs_cents': 2 if name == 'reference-19' else 30}
+                tuning_observations(name)
                 if gate == 'controlled_tuning' and measured else {})
             evidence.append(EvidenceRecord(gate, state, 'recomputed',
                                            'showcase-test/1' if measured else None,
@@ -158,8 +192,10 @@ def example(matrix_revision: MatrixRevision = MATRIX_REVISION) -> Showcase:
                                             'bass' if kind == 'role_stem' else None, 8000, 80))
             else:
                 suffix = 'mid' if kind == 'expressive_midi' else 'json'
-                outputs.append(OutputRecord(kind, file(f'evidence/{name}/{kind}.{suffix}'),
-                                            None, None, None))
+                data = (canonical_bytes(tuning_observations(name))
+                        if kind == 'tuning_report' else b'x')
+                outputs.append(OutputRecord(kind, file(f'evidence/{name}/{kind}.{suffix}', data),
+                                             None, None, None))
         transformation = ('groove' if name == 'groove-on' else
                           'light_cleanup' if name == 'light-cleanup' else
                           'flattened_control' if name == 'flattened-12-control' else 'none')
@@ -320,6 +356,32 @@ class TestShowcaseModel(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 Showcase.from_bytes(data, expected_sha256=hashlib.sha256(data).hexdigest())
 
+    def test_rehashing_cannot_hide_contradictory_effective_condition_config(self):
+        original = example().to_dict()
+        for mutation in ('config-backend', 'routing', 'fallback', 'environment', 'renderer-row',
+                         'expressivization', 'cleanup'):
+            doc = json.loads(canonical_bytes(original))
+            target = next(row for row in doc['renders'] if row['id'] ==
+                          ('light-cleanup' if mutation == 'cleanup' else 'fluidsynth-12'))
+            if mutation == 'config-backend':
+                target['config']['render']['backend'] = 'simple'
+            elif mutation == 'routing':
+                target['config']['render']['routing']['lead']['default'] = 'simple'
+            elif mutation == 'fallback':
+                target['config']['render']['allow_simple_fallback'] = True
+            elif mutation == 'environment':
+                target['config']['render']['allow_environment_soundfont'] = True
+            elif mutation == 'renderer-row':
+                target['backend']['renderers'][0].update(
+                    requested_backend='simple', effective_backend='simple')
+            elif mutation == 'expressivization':
+                target['config']['stages']['expressivization'] = True
+            else:
+                target['config']['groove']['light_cleanup'] = False
+            data = canonical_bytes(doc)
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                Showcase.from_bytes(data, expected_sha256=hashlib.sha256(data).hexdigest())
+
     def test_required_bindings_still_match_when_code_identity_is_present(self):
         original = example().to_dict()
         for name in ('PACKAGE', 'SOUNDFONT', 'SOUNDFONT_LICENSE', 'WORK_ROOT', 'ARCHIVE'):
@@ -471,10 +533,45 @@ class TestShowcaseModel(unittest.TestCase):
                 renders[reference_index], evidence=tuple(
                     item for item in renders[reference_index].evidence if item.name != 'clap'))
             replace(showcase, renders=tuple(renders))
-        with self.assertRaisesRegex(ValueError, 'coverage or P95'):
+        with self.assertRaisesRegex(ValueError, 'controlled tuning'):
             replace(showcase, renders=changed_render(
                 reference_index, 'controlled_tuning', observations={'coverage': .5,
                                                                     'p95_abs_cents': 2}))
+        baseline = next(item for item in showcase.renders[reference_index].evidence
+                        if item.name == 'controlled_tuning').observations
+        for changed in (
+            {**baseline, 'p95_abs_cents': -1},
+            {**baseline, 'mean_abs_cents': 100000},
+            {**baseline, 'passed': False},
+            {**baseline, 'failures': ['tone contradiction']},
+        ):
+            with self.subTest(observations=changed), self.assertRaisesRegex(
+                    ValueError, 'controlled tuning'):
+                replace(showcase, renders=changed_render(
+                    reference_index, 'controlled_tuning', observations=changed))
+        tone_failure = json.loads(canonical_bytes(baseline))
+        error = 6.0
+        tone_failure['windows'][0]['measured_hz'] = 440 * 2 ** (error / 1200)
+        tone_failure['windows'][0]['absolute_cents'] = error
+        tone_failure['mean_abs_cents'] = error
+        tone_failure['p95_abs_cents'] = error
+        tone_failure['failures'] = ['tone tone: 6 cents > 5.0']
+        tone_failure['passed'] = False
+        with self.assertRaisesRegex(ValueError, 'did not pass'):
+            replace(showcase, renders=changed_render(
+                reference_index, 'controlled_tuning', observations=tone_failure))
+        flattened = next(item for item in showcase.renders[flattened_index].evidence
+                         if item.name == 'controlled_tuning').observations
+        boundary = json.loads(canonical_bytes(flattened))
+        error = 15.0000000005
+        boundary['windows'][0]['measured_hz'] = 440 * 2 ** (error / 1200)
+        boundary['windows'][0]['absolute_cents'] = error
+        boundary['mean_abs_cents'] = error
+        boundary['p95_abs_cents'] = error
+        boundary['failures'] = ['tone tone: 15 cents > 5.0']
+        with self.assertRaisesRegex(ValueError, 'negative control'):
+            replace(showcase, renders=changed_render(
+                flattened_index, 'controlled_tuning', observations=boundary))
         with self.assertRaisesRegex(ValueError, 'controlled tuning'):
             replace(showcase, renders=changed_render(flattened_index, 'negative_control',
                                                       state='not_applicable', method=None,

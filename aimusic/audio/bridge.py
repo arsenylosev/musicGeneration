@@ -8,7 +8,7 @@ import tempfile
 from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from aimusic.audio import require_audio_extra
 from aimusic.audio.config import parse_yaml
@@ -130,7 +130,8 @@ def render_audio_from_package(
     raise RuntimeError(f"unknown audio backend: {backend}")
 
 
-def _run_m2a(package: RenderPackage, cfg: dict[str, Any], out: Path) -> Path:
+def _run_m2a(package: RenderPackage, cfg: dict[str, Any], out: Path, *,
+             validate_output: Callable[[Path], None] | None = None) -> Path:
     """Keep the optional backend away from sources and the publication tree."""
     from aimusic.audio.inputs import InputSnapshot
     from aimusic.audio.publication import pin_output
@@ -141,7 +142,7 @@ def _run_m2a(package: RenderPackage, cfg: dict[str, Any], out: Path) -> Path:
     with ExitStack() as stack:
         root = stack.enter_context(pin_output(out))
         root.check_new_files(["score.mid", "structure.json"])
-        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".m2a-run-")))
+        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".m2a-run-"))).resolve(strict=True)
         inputs = InputSnapshot.capture(package.root, scratch / "inputs", package=True)
         staging = scratch / "output"
         staging.mkdir()
@@ -152,6 +153,8 @@ def _run_m2a(package: RenderPackage, cfg: dict[str, Any], out: Path) -> Path:
         orch = M2AOrchestrator(config=effective, cache_dir=Path(cfg["paths"]["cache_dir"]))
         orch.run(scratch / "inputs/score.mid", output_dir=staging)
         inputs.verify()
+        if validate_output is not None:
+            validate_output(staging)
         # Discover the complete backend bundle before publishing any artifacts.
         directories: dict[Path, list[str]] = {staging: []}
         for path in sorted(staging.rglob("*")):

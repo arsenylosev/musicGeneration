@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import struct
 import tempfile
 import zipfile
 import unittest
@@ -30,6 +31,11 @@ def payloads() -> tuple[Showcase, dict[str, bytes]]:
     showcase = example()
     files = {ref.path: wav_bytes() if ref.path.endswith('.wav') else b'x'
              for ref in showcase.references()}
+    for render in showcase.renders:
+        evidence = next(item for item in render.evidence if item.name == 'controlled_tuning')
+        for output in render.outputs:
+            if output.kind == 'tuning_report':
+                files[output.file.path] = canonical_bytes(evidence.observations)
     return showcase, files
 
 
@@ -131,6 +137,50 @@ class TestShowcaseArchive(unittest.TestCase):
         verified = verify_archive(self.sealed.data, expected_sha256=self.sealed.sha256)
         self.assertEqual(verified.sha256, self.sealed.sha256)
         self.assertEqual(dict(verified.members), members(self.sealed.data))
+
+    def test_rehashed_tuning_report_must_equal_admitted_observations(self):
+        items = members(self.sealed.data)
+        graph = Showcase.from_bytes(items[SHOWCASE])
+        render = next(row for row in graph.renders if row.id == 'reference-19')
+        report = next(row.file for row in render.outputs if row.kind == 'tuning_report')
+        changed = canonical_bytes({'coverage': 1, 'mean_abs_cents': 1,
+                                   'p95_abs_cents': 14, 'passed': True})
+        document = rewrite_file_ref(graph.to_dict(), report.path, changed)
+        changed_graph = Showcase.from_dict(document)
+        items[report.path] = changed
+        items[SHOWCASE] = changed_graph.to_bytes()
+        items['README.md'] = render_readme(changed_graph)
+        forged = rebound(items)
+        with self.assertRaisesRegex(ValueError, 'tuning report'):
+            verify_archive(forged, expected_sha256=sha(forged))
+
+    def test_bridge_peak_exception_cannot_be_claimed_by_native_output(self):
+        items = members(self.sealed.data)
+        graph = Showcase.from_bytes(items[SHOWCASE])
+        original = next(output.file for render in graph.renders for output in render.outputs
+                        if output.file.path.endswith('.wav'))
+        changed = bytearray(items[original.path])
+        peak = b'PEAK' + struct.pack('<I', 16) + struct.pack('<IIfI', 1, 1, 1.0, 0)
+        changed.extend(peak)
+        struct.pack_into('<I', changed, 4, len(changed) - 8)
+        path = 'bridge/native.wav'
+        del items[original.path]
+        items[path] = bytes(changed)
+
+        def relocate(value):
+            if isinstance(value, dict):
+                if set(value) == {'path', 'sha256', 'size'} and value['path'] == original.path:
+                    return {'path': path, 'sha256': sha(bytes(changed)), 'size': len(changed)}
+                return {key: relocate(child) for key, child in value.items()}
+            if isinstance(value, list):
+                return [relocate(child) for child in value]
+            return value
+        changed_graph = Showcase.from_dict(relocate(graph.to_dict()))
+        items[SHOWCASE] = changed_graph.to_bytes()
+        items['README.md'] = render_readme(changed_graph)
+        forged = rebound(items)
+        with self.assertRaisesRegex(ValueError, 'namespaces overlap'):
+            verify_archive(forged, expected_sha256=sha(forged))
 
     def test_assembly_emits_only_v3_with_exact_readme_inventory(self):
         items = members(self.sealed.data)
