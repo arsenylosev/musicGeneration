@@ -1,4 +1,4 @@
-# ADR-007: Trust Windows audio and listening evidence only through fail-closed gates
+# ADR-008: Trust Windows audio and listening evidence only through fail-closed gates
 
 ## Status
 Accepted
