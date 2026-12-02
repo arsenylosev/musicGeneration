@@ -29,6 +29,9 @@ class TestChannelPitch(unittest.TestCase):
                     output_path=Path(tmp) / 'expressive.mid')
                 for path in (source, expressive):
                     for index, midi in MidiEvents.load(path).isolate_tracks().items():
+                        if all(note.channel == 9 for note in midi.notes):
+                            self.assertEqual(tuning.required_tuning(midi, {}, drums=True), 'direct_12')
+                            continue
                         evidence = tuning.channel_pitch_evidence(midi)
                         self.assertEqual(evidence['subset'], 'rpn0-2-semitones-v1')
                         self.assertEqual(evidence['audio_pitch_accuracy'], 'unmeasured')

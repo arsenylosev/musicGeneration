@@ -147,7 +147,8 @@ _render_config = _fields({
     'backend': _text, 'sample_rate': _number(1, 768000, integer=True),
     'allow_simple_fallback': _bool, 'routing': _map(_fields({}, {'default': _text, 'microtonal': _text})),
     'release_tail_sec': _nonnegative, 'mix_peak': _number(0, .95, positive=True),
-}, {'headroom_dbfs': _num, 'duration_sec': _nonnegative})
+}, {'headroom_dbfs': _num, 'duration_sec': _nonnegative,
+    'allow_environment_soundfont': _bool})
 _stages = _fields({key: _bool for key in ('analysis', 'expressivization', 'render', 'prompts', 'restyle', 'scoring', 'mixmaster')})
 _config = _fields({'render': _render_config, 'stages': _stages, 'paths': _fields({}, {'reference_corpus': _array(_text)})}, {
     'version': _number(1, integer=True), 'mode': _enum('corpus', 'single_ref'), 'code_version': _text,

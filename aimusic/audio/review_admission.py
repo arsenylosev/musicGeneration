@@ -26,7 +26,7 @@ from aimusic.audio.midi_events import MidiEvents
 from aimusic.audio.publication import validate_names
 from aimusic.audio.render.stems import isolate_source_stems, STEM_LAYOUT_VERSION, GENERATED
 from aimusic.audio.render.tuning import channel_pitch_evidence, required_tuning
-from aimusic.audio.render.util import render_frames
+from aimusic.audio.render.util import limit_peak, render_frames
 from aimusic.audio.review_bundle import (
     COMMON_GATES, MAX_FILE_BYTES, REQUIRED_METRICS, FileRef, GraphRecord, Metric, RenderNode,
     SourceNode, canonical_bytes, load_json, read_relative, safe_relative,
@@ -380,9 +380,9 @@ def _read_candidate(root: Path, request: CandidateRequest) -> CandidateEvidence:
                   int(float(actual.tempo_map.seconds(max(n.end for n in notes))) * rate))
         waves.append(audio(wav, active=active))
     total = np.sum(np.stack(waves), axis=0)
-    total *= min(1, render_cfg['mix_peak'] / float(np.max(np.abs(total)))) if np.any(total) else 1
+    total, _ = limit_peak(total, render_cfg['mix_peak'])
     mixed = audio(f'{out}/stems/rough_mix.wav', active=(0, frames))
-    if not np.array_equal(mixed, total.astype(np.float32)):
+    if not np.array_equal(mixed, total):
         raise ValueError('rough mix differs from exact source sum (click excluded)')
     audio(f'{out}/stems/click.wav', active=(0, frames))
     evidence_refs = tuple(reader.refs.values())

@@ -486,6 +486,18 @@ def _handle_audio(args: argparse.Namespace, *, imported: bool) -> None:
     sys.exit(exit_code)
 
 
+def handle_audio_showcase(args: argparse.Namespace) -> None:
+    """Lazy dispatch; even command help needs no optional audio dependencies."""
+    generation = args.command == "generate-audio-showcase"
+    options = ("package", "soundfont", "soundfont-license", "asset-name",
+               "asset-approval-reference", "work-root", "out") if generation else ("archive", "expected-sha256")
+    argv = ["generate" if generation else "verify"]
+    for option in options:
+        argv.extend(("--" + option, getattr(args, option.replace("-", "_"))))
+    entry = importlib.import_module("aimusic.audio.showcase")
+    sys.exit(entry.main(argv))
+
+
 def _audio_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--profile", type=str, default=None,
                         help="Named preview/listening profile or audio config YAML path")
@@ -605,6 +617,17 @@ def main() -> None:
     midi_parser.add_argument("midi", type=str, help="Path to a type-0/type-1 MIDI file (never modified)")
     _audio_options(midi_parser)
     midi_parser.set_defaults(func=handle_render_midi)
+
+    for command, description, options in (
+        ("generate-audio-showcase", "Build a verified capability showcase create-only",
+         ("package", "soundfont", "soundfont-license", "asset-name", "asset-approval-reference", "work-root", "out")),
+        ("verify-audio-showcase", "Verify a capability showcase offline",
+         ("archive", "expected-sha256")),
+    ):
+        showcase_parser = subparsers.add_parser(command, help=description, allow_abbrev=False)
+        for option in options:
+            showcase_parser.add_argument("--" + option, required=True)
+        showcase_parser.set_defaults(func=handle_audio_showcase)
 
     args = parser.parse_args()
     args.func(args)

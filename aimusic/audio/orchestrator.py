@@ -95,7 +95,7 @@ class Orchestrator:
 
     @staticmethod
     def _copy_stage_artifacts(
-        cached: Path, dest: Path, *sidecar_suffixes: str
+        cached: Path, dest: Path, *sidecar_suffixes: str, scratch_parent: Path | str | None = None
     ) -> None:
         """Exclusively publish the primary file and present sidecars as a bundle."""
         sources = {dest.name: cached}
@@ -107,8 +107,8 @@ class Orchestrator:
                 sources[dest.name + suffix] = source
         with pin_output(dest.parent) as root:
             root.check_new_files(list(sources))
-            with tempfile.TemporaryDirectory(prefix='.stage-') as tmp:
-                staging = Path(tmp)
+            with tempfile.TemporaryDirectory(prefix='.stage-', dir=scratch_parent) as tmp:
+                staging = Path(tmp).resolve(strict=True)
                 for name, source in sources.items():
                     shutil.copyfile(source, staging / name)
                 root.publish(staging, list(sources), replace=False)
@@ -151,10 +151,12 @@ class Orchestrator:
     def run(
         self, midi_path: Path | str | AudioPackageContext | ImportedMidiContext, *,
         output_dir: Path | str | None = None,
+        scratch_parent: Path | str | None = None,
     ) -> Path:
         """Execute analysis → expressivization → render (M1 spine)."""
         with ExitStack() as stack:
-            scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='.audio-run-')))
+            scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                prefix='.audio-run-', dir=scratch_parent))).resolve(strict=True)
             return self._run_snapshot(midi_path, output_dir, scratch, stack)
 
     def _run_snapshot(self, midi_path: Path | str | AudioPackageContext | ImportedMidiContext, output_dir: Path | str | None,
@@ -238,7 +240,7 @@ class Orchestrator:
             STEM_LAYOUT_VERSION, prepare_stem_render, render_role_stems,
         )
 
-        code_identity = {str(p.relative_to(Path(__file__).parent)): file_digest(p)
+        code_identity = {p.relative_to(Path(__file__).parent).as_posix(): file_digest(p)
                          for p in sorted(Path(__file__).parent.rglob('*.py'))}
         source_identity = {'midi_sha256': file_digest(midi_path),
                            **(context.verified_identity if context else {})}
@@ -273,8 +275,8 @@ class Orchestrator:
                                                                        output_path=directory / names[0]),
                                         verify_inputs=verify_inputs)
             dest = out / f"{midi_path.stem}.analysis.json"
-            with restored_entry(cached, fingerprint(identity), names) as verified:
-                self._copy_stage_artifacts(verified / names[0], dest, '.json')
+            with restored_entry(cached, fingerprint(identity), names, scratch_parent=out) as verified:
+                self._copy_stage_artifacts(verified / names[0], dest, '.json', scratch_parent=out)
             analysis_doc = json.loads(dest.read_text(encoding='utf-8'))
 
         if stages.get("render", True):
@@ -296,8 +298,8 @@ class Orchestrator:
                                                 output_path=directory / names[0],
                                                 config=self.config, light_cleanup=light), verify_inputs=verify_inputs)
             dest = out / f"{midi_path.stem}.expressive.mid"
-            with restored_entry(cached, fingerprint(identity), names) as verified:
-                self._copy_stage_artifacts(verified / names[0], dest, '.diff.json', '.json')
+            with restored_entry(cached, fingerprint(identity), names, scratch_parent=out) as verified:
+                self._copy_stage_artifacts(verified / names[0], dest, '.diff.json', '.json', scratch_parent=out)
             expressive_midi = dest
 
         if stages.get("render", True):
@@ -329,14 +331,14 @@ class Orchestrator:
                 plan.verify_inputs(expressive_midi)
 
             def produce(directory: Path) -> None:
-                render_role_stems(expressive_midi, output_dir=directory, plan=plan)
+                render_role_stems(expressive_midi, output_dir=directory, plan=plan, scratch_parent=out)
                 (directory / 'render.json').write_text(json.dumps(render_subset, indent=2, sort_keys=True), encoding='utf-8')
 
             with pin_output(out) as root:
                 root.check_new_files(['render.json'])
                 cached_dir = self._cached_stage('render', render_subset, plan.names + ['render.json'], produce,
                                                 verify_inputs=verify_render_inputs)
-                with restored_entry(cached_dir, fingerprint(render_subset), plan.names + ['render.json']) as verified:
+                with restored_entry(cached_dir, fingerprint(render_subset), plan.names + ['render.json'], scratch_parent=out) as verified:
                     with pin_output(out / 'stems') as stem_root:
                         stem_root.publish(verified, plan.names + ['render.json', MANIFEST], replace=False)
                     verify_render_inputs()

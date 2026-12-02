@@ -247,19 +247,21 @@ def _absolute_path(value: Path | str, origin: Path) -> Path:
     return (path if path.is_absolute() else origin / path).resolve()
 
 
-def resolve_soundfont(config: AudioConfig | dict[str, Any], *, explicit: Path | str | None = None) -> Path | None:
+def resolve_soundfont(config: AudioConfig | dict[str, Any], *, explicit: Path | str | None = None,
+                      allow_environment: bool = True) -> Path | None:
     """Resolve CLI > config/profile > environment, without loading a native library.
 
     Config-relative assets were anchored at load time. CLI/environment relative
     paths use the current directory. None means no asset was requested; renderer
     policy decides whether one is required. An invalid selection never falls back.
     """
-    candidates = (
+    candidates = [
         ("--soundfont", explicit),
         ("paths.soundfont", config.paths.soundfont if isinstance(config, AudioConfig)
          else config.get("paths", {}).get("soundfont")),
-        ("AIMUSIC_SOUNDFONT", os.environ.get("AIMUSIC_SOUNDFONT")),
-    )
+    ]
+    if allow_environment:
+        candidates.append(("AIMUSIC_SOUNDFONT", os.environ.get("AIMUSIC_SOUNDFONT")))
     for source, value in candidates:
         if value is None:
             continue
