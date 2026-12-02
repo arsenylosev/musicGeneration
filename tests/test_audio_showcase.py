@@ -16,13 +16,14 @@ from unittest.mock import patch
 
 import numpy as np
 
-from aimusic.audio import showcase_matrix, showcase_provenance
+from aimusic.audio import showcase_bridge, showcase_matrix, showcase_provenance
 from aimusic.audio.render import registry, stems
 from aimusic.audio.render.util import peak_normalize, write_float_wav
 from aimusic.audio.showcase_archive import ArchiveLimits, assemble_archive, verify_archive
-from aimusic.audio.showcase_bridge import BridgeProbe
+from aimusic.audio.showcase_bridge import BridgeCapture, BridgeProbe
 from aimusic.audio.showcase_model import (
-    MATRIX_REVISION, REQUIRED_CONDITIONS, REQUIRED_LIMITATIONS, SOURCE_CONDITIONS,
+    BridgeRecord, MATRIX_REVISION, REQUIRED_CONDITIONS, REQUIRED_LIMITATIONS,
+    SOURCE_CONDITIONS, ShowcaseFile,
 )
 from aimusic.audio.showcase_pages import render_readme
 from tests.test_audio_review_matrix import BACKEND
@@ -100,15 +101,22 @@ class TestShowcaseBuilder(unittest.TestCase):
                 composition_ids.add(intent['composition_id'])
             audio = [output.file for output in render.outputs if output.file.path.endswith('.wav')]
             self.assertTrue(audio, render.id)
-            for ref in audio:
+            for output in render.outputs:
+                ref = output.file
+                if not ref.path.endswith('.wav'):
+                    continue
                 digest = hashlib.sha256(members[ref.path]).hexdigest()
                 self.assertEqual(ref.sha256, digest)
-                self.assertNotIn(digest, PRIOR_ACCEPTANCE_WAV_SHA256, ref.path)
+                if output.kind != 'click':
+                    self.assertNotIn(digest, PRIOR_ACCEPTANCE_WAV_SHA256, ref.path)
         self.assertEqual(len(composition_ids), 1)
         wavs = [payload for name, payload in members.items() if name.endswith('.wav')]
         self.assertEqual(len(wavs), 15)
+        musical_wavs = [members[output.file.path] for render in graph.renders
+                        for output in render.outputs
+                        if output.file.path.endswith('.wav') and output.kind != 'click']
         self.assertTrue(PRIOR_ACCEPTANCE_WAV_SHA256.isdisjoint(
-            hashlib.sha256(payload).hexdigest() for payload in wavs))
+            hashlib.sha256(payload).hexdigest() for payload in musical_wavs))
         self.assertEqual({r.id for r in graph.renders}, set(REQUIRED_CONDITIONS))
         fluid = next(r for r in graph.renders if r.id == 'fluidsynth-12')
         self.assertEqual(len(fluid.outputs), 10)
@@ -145,8 +153,7 @@ class TestShowcaseBuilder(unittest.TestCase):
         capture = showcase_provenance.capture_native
         targets = ([(condition, 'rough_mix', None) for condition in REQUIRED_CONDITIONS]
                    + [('fluidsynth-12', 'role_stem', role)
-                      for role in ('drums', 'bass', 'comping', 'lead')]
-                   + [('fluidsynth-12', 'click', None)])
+                      for role in ('drums', 'bass', 'comping', 'lead')])
         prior_hashes = sorted(PRIOR_ACCEPTANCE_WAV_SHA256)
         for index, (condition, kind, role) in enumerate(targets):
             old_hash = prior_hashes[index % len(prior_hashes)]
@@ -178,7 +185,7 @@ class TestShowcaseBuilder(unittest.TestCase):
                 self.assertFalse(out.exists())
                 self.assertTrue((work / 'renders').is_dir())
 
-    def test_prior_acceptance_click_rejects_with_consistent_payload_and_inventory(self):
+    def test_fresh_deterministic_click_may_match_prior_payload_identity(self):
         def prior_click(bounds, *, sample_rate, output_path, peak_dbfs, frames):
             # Freeze the prior renderer's actual waveform, not today's click
             # implementation: refreshing that implementation must stay possible.
@@ -194,16 +201,38 @@ class TestShowcaseBuilder(unittest.TestCase):
             write_float_wav(output_path, peak_normalize(audio, peak_dbfs).astype(np.float32), sample_rate)
             return output_path
 
-        # Same eight-bar timing yields real prior WAV hash 48900f2b...;
-        # source /3 alone does not refresh it. All inventory hashes are valid.
+        # Same eight-bar timing yields real prior WAV hash 48900f2b.... A fresh
+        # deterministic render is valid even though its timing cue is identical.
         with patch.object(stems, 'render_click', side_effect=prior_click):
-            with self.assertRaisesRegex(
-                    ValueError, 'prior acceptance audio.*media/fluidsynth-12/click.wav'):
-                self.build()
-        self.assertFalse(self.kwargs['out'].exists())
+            self.build()
+        self.assertTrue(self.kwargs['out'].exists())
         click = self.kwargs['work_root'] / 'renders/fluidsynth-12/stems/click.wav'
         self.assertEqual(hashlib.sha256(click.read_bytes()).hexdigest(),
                          '48900f2b522d62ee1909154847ddf63e89f180810770db64a524a4615d7d5e9e')
+
+    def test_bridge_click_name_does_not_receive_native_click_exemption(self):
+        previous = showcase_bridge.capture_bridge
+
+        def historical_bridge(inputs):
+            unavailable = previous(inputs).record
+            provenance = b'{}'
+            audio = b'fresh bytes are irrelevant before the digest rejection'
+            outputs = (
+                ShowcaseFile('bridge/provenance.json', hashlib.sha256(provenance).hexdigest(),
+                             len(provenance)),
+                ShowcaseFile('bridge/click.wav', next(iter(PRIOR_ACCEPTANCE_WAV_SHA256)),
+                             len(audio)),
+            )
+            record = BridgeRecord('demonstrated', 'supported', unavailable.expected_pin,
+                                  unavailable.install_hint, outputs)
+            return BridgeCapture(record, (('bridge/click.wav', audio),
+                                          ('bridge/provenance.json', provenance)))
+
+        with patch.object(showcase_bridge, 'capture_bridge', side_effect=historical_bridge):
+            with self.assertRaisesRegex(
+                    ValueError, 'prior acceptance audio.*bridge/click.wav'):
+                self.build()
+        self.assertFalse(self.kwargs['out'].exists())
 
     def test_failure_retains_private_diagnostics_and_cannot_be_resumed(self):
         def fail(inputs):

@@ -132,10 +132,18 @@ def build_showcase(*, work_root: Path, out: Path, package: Path, soundfont: Path
             bridge.record, REQUIRED_LIMITATIONS,
         )
 
-        # Capture has already bound these selected outputs to their bytes;
-        # assembly verifies them again. Never publish carried-forward audio,
-        # including stems, clicks, the rejected control, or optional bridge WAVs.
-        for reference in showcase.references():
+        # Capture has already bound these selected outputs to their newly rendered
+        # bytes; assembly verifies them again. Reject historical identities for
+        # musical audio. The deterministic 1 kHz click is intentionally stable and
+        # may be byte-identical after a fresh render, so digest novelty is not a
+        # valid freshness test for that timing cue.
+        for render in showcase.renders:
+            for output in render.outputs:
+                reference = output.file
+                if (output.kind != 'click' and reference.path.endswith('.wav')
+                        and reference.sha256 in PRIOR_ACCEPTANCE_WAV_SHA256):
+                    raise ValueError(f'prior acceptance audio payload reused: {reference.path}')
+        for reference in showcase.bridge.outputs:
             if reference.path.endswith('.wav') and reference.sha256 in PRIOR_ACCEPTANCE_WAV_SHA256:
                 raise ValueError(f'prior acceptance audio payload reused: {reference.path}')
 

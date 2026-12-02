@@ -134,7 +134,9 @@ re-extract; never substitute another file.
   the renderer. Listen to role stems separately and then the rough mix; the click
   is a timing reference, not a musical stem in that mix. Fixed showcase runs do
   not discover `AIMUSIC_SOUNDFONT`; the snapshotted explicit asset (or no asset for
-  the simple baseline) is the only permitted selection.
+  the simple baseline) is the only permitted selection. The deterministic 1 kHz
+  click can be byte-identical across fresh runs; freshness comes from the one-shot
+  capture transaction, not from forcing a novel timing-cue digest.
 - Compare untreated output with groove timing and light cleanup using the
   expressive MIDI and groove diff. Timing changes do not establish aesthetic
   improvement; consult each condition's effective configuration and evidence.
