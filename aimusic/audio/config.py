@@ -208,6 +208,11 @@ def load_audio_config(profile: Path | str | None = None) -> AudioConfig:
     render = _require_mapping("render", raw.get("render", {}))
     stages = _require_mapping("stages", raw.get("stages", {}))
     paths = _require_mapping("paths", raw.get("paths", {}))
+    scoring_enabled = bool(stages.get("scoring", False))
+    if scoring_enabled:
+        from aimusic.audio.scoring.profile import load_fidelity_profile
+        scoring = _require_mapping("scoring", raw.get("scoring", {}))
+        raw["scoring"] = load_fidelity_profile(scoring, enabled=True).to_dict()
     soundfont = paths.get("soundfont")
     if soundfont is not None:
         if not isinstance(soundfont, str) or not soundfont.strip():
@@ -229,7 +234,7 @@ def load_audio_config(profile: Path | str | None = None) -> AudioConfig:
             render=bool(stages.get("render", True)),
             prompts=bool(stages.get("prompts", False)),
             restyle=bool(stages.get("restyle", False)),
-            scoring=bool(stages.get("scoring", False)),
+            scoring=scoring_enabled,
             mixmaster=bool(stages.get("mixmaster", False)),
         ),
         paths=AudioPathsConfig(

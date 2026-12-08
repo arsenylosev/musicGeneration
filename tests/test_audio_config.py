@@ -32,8 +32,58 @@ class TestAudioConfig(unittest.TestCase):
                 for route in raw["render"]["routing"].values():
                     self.assertEqual(route, {"default": backend, "microtonal": backend})
                 self.assertFalse(raw["stages"]["restyle"])
+                self.assertFalse(raw["stages"]["scoring"])
                 self.assertFalse(raw["groove"]["models"]["midi_gpt"])
                 self.assertEqual(raw["scoring"]["floors"]["tuning_cents_p95"], 15.0)
+                self.assertEqual(set(raw["scoring"]["weights"]), {"rhythm", "notes", "tuning"})
+
+    def test_enabled_scoring_profile_is_validated_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scoring.yaml"
+            path.write_text(yaml.safe_dump({"stages": {"scoring": True},
+                                            "scoring": {"weights": {"clap": 1.0}}}))
+            with self.assertRaisesRegex(ValueError, "unsupported positive metric"):
+                load_audio_config(path)
+            path.write_text(yaml.safe_dump({"stages": {"scoring": True},
+                                            "scoring": {"weights": {"rhythm": 0.5, "notes": 0.5,
+                                                                     "tuning": 0.0}}}))
+            config = load_audio_config(path)
+            self.assertTrue(config.stages.scoring)
+            self.assertEqual(config.raw["scoring"]["name"], "fidelity-v1")
+            self.assertEqual(config.raw["scoring"]["floors"]["rhythm_f"], 0.85)
+
+    def test_disabled_scoring_does_not_validate_dormant_legacy_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "disabled-scoring.yaml"
+            path.write_text(yaml.safe_dump({"stages": {"scoring": False},
+                                            "scoring": None}))
+            config = load_audio_config(path)
+        self.assertFalse(config.stages.scoring)
+        self.assertIsNone(config.raw["scoring"])
+
+    def test_documented_fidelity_v1_overlay_loads(self) -> None:
+        documented = """
+stages:
+  scoring: true
+scoring:
+  name: fidelity-v1
+  weights: {rhythm: 0.45, notes: 0.45, tuning: 0.10}
+  floors: {rhythm_f: 0.85, notes_f1: 0.70, tuning_cents_p95: 15.0}
+  tolerances:
+    onset_tolerance_sec: 0.05
+    pitch_tolerance_cents: 50.0
+    activity_tolerance_sec: 0.08
+    numeric_epsilon: 1.0e-9
+  max_polyphony: 1
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "documented-fidelity-v1.yaml"
+            path.write_text(documented, encoding="utf-8")
+            config = load_audio_config(path)
+        self.assertTrue(config.stages.scoring)
+        self.assertEqual(config.raw["scoring"]["name"], "fidelity-v1")
+        self.assertEqual(set(config.raw["scoring"]["weights"]),
+                         {"rhythm", "notes", "tuning"})
 
     def test_explicit_yaml_settings_survive_source_deletion_and_conversion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

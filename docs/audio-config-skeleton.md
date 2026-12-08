@@ -91,8 +91,54 @@ asset or commit SoundFonts/WAVs. Record the chosen asset's origin, license and
 SHA-256 before native acceptance. See [verification lanes](audio-testing.md).
 
 Other groups retain their defaults: `edo`, `groove`, `restyle`, `scoring`,
-`search`, `budget`, `mixmaster`, `stages`, and `paths`. Scoring floors are
-unchanged; restyle/MIDI-GPT remain opt-in rather than enabled by a profile.
+`search`, `budget`, `mixmaster`, `stages`, and `paths`. Restyle and MIDI-GPT
+remain opt-in rather than enabled by a profile.
+
+## Offline fidelity scoring profile
+
+The packaged M2A profile is `fidelity-v1`. Scoring remains disabled by default.
+This complete overlay is accepted by `load_audio_config`:
+
+```yaml
+stages:
+  scoring: true
+scoring:
+  name: fidelity-v1
+  weights: {rhythm: 0.45, notes: 0.45, tuning: 0.10}
+  floors: {rhythm_f: 0.85, notes_f1: 0.70, tuning_cents_p95: 15.0}
+  tolerances:
+    onset_tolerance_sec: 0.05
+    pitch_tolerance_cents: 50.0
+    activity_tolerance_sec: 0.08
+    numeric_epsilon: 1.0e-9
+  max_polyphony: 1
+```
+
+Hard floors decide admission before any future weighted ranking. `rhythm_f` is
+an onset-match F-score; `notes_f1` measures bounded monophonic note activity;
+and `tuning_cents_p95` is an upper bound on absolute cents error for separately
+established controlled tuning evidence. `fidelity-v1` does not currently emit
+a scalar weighted ranking.
+
+| Candidate domain | Rhythm | Notes | Tuning |
+| --- | --- | --- | --- |
+| drums | required | not applicable | not applicable |
+| monophonic bass/lead | required | required | unmeasured unless controlled tuning evidence exists |
+| polyphonic comping | required | unmeasured | unmeasured |
+| rough mix | required | unmeasured unless derived from complete bound stem reports | unmeasured unless derived from complete bound stem reports |
+
+The profile does not perform source separation, general polyphonic
+transcription/f0, CLAP, FAD, mastering, restyling, closed-loop GTTM
+optimization, or `E_host`. Unsupported required evidence fails closed; weights
+are never silently renormalized.
+
+Older disabled configurations containing aspirational `clap` or `fad` weights
+remain loadable while `stages.scoring: false`. To enable scoring, migrate to the
+explicit profile above: remove unsupported weights, provide the three floor and
+four tolerance values (or inherit packaged defaults), and keep only
+`rhythm`, `notes`, and `tuning` weights. An enabled profile with an unknown
+metric, a positive unsupported weight, a non-finite value, or an invalid range
+is rejected.
 
 ## Offline wheel smoke test
 

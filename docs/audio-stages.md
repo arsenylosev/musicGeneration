@@ -41,10 +41,11 @@ for non-4/4 prog sections.
 
 ## STAGE 5 — Scoring, selection, search
 
-Axes: rhythmic adherence, note fidelity, **tuning preservation** (new),
-CLAP prompt match, FAD / reference proximity. Hard floors before weighted
-objective. Search: coarse strength grid → successive halving; budget guard
-before every paid call.
+M2A `fidelity-v1` covers deterministic offline rhythmic adherence, bounded
+monophonic note fidelity, and applicable controlled tuning preservation. Hard
+floors precede admission; unsupported required evidence fails closed. CLAP/FAD,
+learned transcription, scalar ranking, restyle selection, and paid search are
+deferred to separate changes. See [audio configuration](audio-config-skeleton.md#offline-fidelity-scoring-profile).
 
 ## STAGE 6 — Mix and master
 
